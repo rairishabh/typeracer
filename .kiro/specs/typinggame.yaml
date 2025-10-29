@@ -1,0 +1,357 @@
+# Reddit TypeRacer Game Specification
+# This file defines the models, rules, and test cases for the typing speed game
+
+name: "Reddit TypeRacer"
+version: "1.0.0"
+description: "Multiplayer typing speed game for Reddit users"
+
+# Data Models
+models:
+  Player:
+    description: "Represents a Reddit user participating in typing games"
+    properties:
+      id:
+        type: string
+        description: "Unique identifier for the player"
+        example: "player_1234567890_abc123"
+      username:
+        type: string
+        description: "Reddit username in u/username format"
+        example: "u/example_user"
+        pattern: "^u/[a-zA-Z0-9_-]+$"
+      displayName:
+        type: string
+        description: "Display name for the player"
+        example: "example_user"
+      joinDate:
+        type: string
+        format: date-time
+        description: "When the player first joined"
+        example: "2024-01-15T10:30:00Z"
+
+  GameSession:
+    description: "Represents a single typing game session"
+    properties:
+      id:
+        type: string
+        description: "Unique identifier for the game session"
+        example: "session_1234567890_xyz789"
+      playerId:
+        type: string
+        description: "ID of the player who started this session"
+        example: "player_1234567890_abc123"
+      textToType:
+        type: string
+        description: "The text that the player needs to type"
+        example: "The quick brown fox jumps over the lazy dog."
+      startTime:
+        type: string
+        format: date-time
+        description: "When the game session started"
+        example: "2024-01-15T10:30:00Z"
+      endTime:
+        type: string
+        format: date-time
+        description: "When the game session ended (null if ongoing)"
+        example: "2024-01-15T10:32:30Z"
+        nullable: true
+      typedText:
+        type: string
+        description: "The text that the player actually typed"
+        example: "The quick brown fox jumps over the lazy dog."
+      wpm:
+        type: number
+        description: "Words per minute achieved"
+        example: 45.5
+        minimum: 0
+        maximum: 200
+      accuracy:
+        type: number
+        description: "Accuracy percentage (0-100)"
+        example: 95.2
+        minimum: 0
+        maximum: 100
+      errors:
+        type: integer
+        description: "Number of typing errors made"
+        example: 3
+        minimum: 0
+      isCompleted:
+        type: boolean
+        description: "Whether the game session has been completed"
+        example: true
+
+  LeaderboardEntry:
+    description: "Represents an entry on the leaderboard"
+    properties:
+      id:
+        type: string
+        description: "Unique identifier for the leaderboard entry"
+        example: "entry_1234567890_def456"
+      playerId:
+        type: string
+        description: "ID of the player"
+        example: "player_1234567890_abc123"
+      username:
+        type: string
+        description: "Reddit username in u/username format"
+        example: "u/example_user"
+      displayName:
+        type: string
+        description: "Display name for the player"
+        example: "example_user"
+      wpm:
+        type: number
+        description: "Words per minute achieved"
+        example: 45.5
+        minimum: 0
+        maximum: 200
+      accuracy:
+        type: number
+        description: "Accuracy percentage (0-100)"
+        example: 95.2
+        minimum: 0
+        maximum: 100
+      score:
+        type: number
+        description: "Combined score (WPM * accuracy / 100)"
+        example: 43.3
+        minimum: 0
+      gameSessionId:
+        type: string
+        description: "ID of the game session this entry is based on"
+        example: "session_1234567890_xyz789"
+      timestamp:
+        type: string
+        format: date-time
+        description: "When this entry was created"
+        example: "2024-01-15T10:32:30Z"
+      rank:
+        type: integer
+        description: "Current rank on the leaderboard (1-based)"
+        example: 1
+        minimum: 1
+
+  GameText:
+    description: "Represents a text that can be used for typing challenges"
+    properties:
+      id:
+        type: string
+        description: "Unique identifier for the game text"
+        example: "easy-1"
+      content:
+        type: string
+        description: "The actual text content to be typed"
+        example: "The quick brown fox jumps over the lazy dog."
+      difficulty:
+        type: string
+        enum: ["easy", "medium", "hard"]
+        description: "Difficulty level of the text"
+        example: "easy"
+      wordCount:
+        type: integer
+        description: "Number of words in the text"
+        example: 9
+        minimum: 1
+      characterCount:
+        type: integer
+        description: "Number of characters in the text"
+        example: 44
+        minimum: 1
+      category:
+        type: string
+        description: "Category or theme of the text"
+        example: "Classic"
+
+# Business Rules
+rules:
+  accuracy_formula:
+    description: "Formula for calculating typing accuracy"
+    formula: "(correct_characters / total_characters) * 100"
+    implementation: |
+      function calculateAccuracy(originalText, typedText) {
+        if (originalText.length === 0) return 0;
+        let correctCharacters = 0;
+        const minLength = Math.min(originalText.length, typedText.length);
+        for (let i = 0; i < minLength; i++) {
+          if (originalText[i] === typedText[i]) {
+            correctCharacters++;
+          }
+        }
+        return (correctCharacters / originalText.length) * 100;
+      }
+
+  wpm_formula:
+    description: "Formula for calculating words per minute"
+    formula: "(characters_typed / 5) / (time_in_minutes)"
+    implementation: |
+      function calculateWPM(charactersTyped, timeInSeconds) {
+        if (timeInSeconds <= 0) return 0;
+        const timeInMinutes = timeInSeconds / 60;
+        const wordsTyped = charactersTyped / 5; // Standard: 5 characters = 1 word
+        return wordsTyped / timeInMinutes;
+      }
+
+  score_formula:
+    description: "Formula for calculating combined score for leaderboard"
+    formula: "WPM * (accuracy / 100)"
+    implementation: |
+      function calculateScore(wpm, accuracy) {
+        return wpm * (accuracy / 100);
+      }
+
+  leaderboard_sorting:
+    description: "How leaderboard entries are sorted"
+    rule: "Sort by combined score (WPM * accuracy) in descending order, then by timestamp ascending for ties"
+    implementation: |
+      function sortLeaderboard(entries) {
+        return entries.sort((a, b) => {
+          const scoreA = a.wpm * (a.accuracy / 100);
+          const scoreB = b.wpm * (b.accuracy / 100);
+          if (scoreA !== scoreB) {
+            return scoreB - scoreA; // Higher score first
+          }
+          return new Date(a.timestamp) - new Date(b.timestamp); // Earlier timestamp first for ties
+        });
+      }
+
+  error_counting:
+    description: "How typing errors are counted"
+    rule: "Count character mismatches plus extra/missing characters"
+    implementation: |
+      function countErrors(originalText, typedText) {
+        let errors = 0;
+        const minLength = Math.min(originalText.length, typedText.length);
+        for (let i = 0; i < minLength; i++) {
+          if (originalText[i] !== typedText[i]) {
+            errors++;
+          }
+        }
+        errors += Math.abs(originalText.length - typedText.length);
+        return errors;
+      }
+
+# Test Cases
+test_cases:
+  accuracy_calculation:
+    description: "Test accuracy calculation with various inputs"
+    cases:
+      - name: "Perfect match"
+        input:
+          original: "Hello world"
+          typed: "Hello world"
+        expected_accuracy: 100.0
+      - name: "Partial match"
+        input:
+          original: "Hello world"
+          typed: "Hello word"
+        expected_accuracy: 90.9
+      - name: "Empty input"
+        input:
+          original: "Hello world"
+          typed: ""
+        expected_accuracy: 0.0
+      - name: "Extra characters"
+        input:
+          original: "Hello"
+          typed: "Hello world"
+        expected_accuracy: 100.0
+      - name: "Missing characters"
+        input:
+          original: "Hello world"
+          typed: "Hello"
+        expected_accuracy: 45.5
+
+  wpm_calculation:
+    description: "Test WPM calculation with various inputs"
+    cases:
+      - name: "60 seconds, 300 characters"
+        input:
+          characters_typed: 300
+          time_seconds: 60
+        expected_wpm: 60.0
+      - name: "30 seconds, 150 characters"
+        input:
+          characters_typed: 150
+          time_seconds: 30
+        expected_wpm: 60.0
+      - name: "120 seconds, 600 characters"
+        input:
+          characters_typed: 600
+          time_seconds: 120
+        expected_wpm: 60.0
+      - name: "Zero time"
+        input:
+          characters_typed: 100
+          time_seconds: 0
+        expected_wpm: 0.0
+
+  score_calculation:
+    description: "Test combined score calculation"
+    cases:
+      - name: "High WPM, high accuracy"
+        input:
+          wpm: 80.0
+          accuracy: 95.0
+        expected_score: 76.0
+      - name: "High WPM, low accuracy"
+        input:
+          wpm: 100.0
+          accuracy: 50.0
+        expected_score: 50.0
+      - name: "Low WPM, high accuracy"
+        input:
+          wpm: 40.0
+          accuracy: 100.0
+        expected_score: 40.0
+      - name: "Perfect score"
+        input:
+          wpm: 60.0
+          accuracy: 100.0
+        expected_score: 60.0
+
+  error_counting:
+    description: "Test error counting logic"
+    cases:
+      - name: "No errors"
+        input:
+          original: "Hello world"
+          typed: "Hello world"
+        expected_errors: 0
+      - name: "Character substitution"
+        input:
+          original: "Hello world"
+          typed: "Hallo world"
+        expected_errors: 1
+      - name: "Extra character"
+        input:
+          original: "Hello"
+          typed: "Hello world"
+        expected_errors: 6
+      - name: "Missing character"
+        input:
+          original: "Hello world"
+          typed: "Hello worl"
+        expected_errors: 1
+      - name: "Multiple errors"
+        input:
+          original: "Hello world"
+          typed: "Hallo worl"
+        expected_errors: 2
+
+# Configuration
+config:
+  leaderboard_reset_daily: true
+  leaderboard_reset_weekly: true
+  max_leaderboard_entries: 1000
+  min_wpm_for_leaderboard: 10
+  min_accuracy_for_leaderboard: 50
+  game_texts:
+    easy_word_count_range: [5, 20]
+    medium_word_count_range: [15, 30]
+    hard_word_count_range: [25, 50]
+  scoring:
+    wpm_weight: 1.0
+    accuracy_weight: 1.0
+    time_bonus_threshold: 60 # seconds
+    time_bonus_multiplier: 1.1
